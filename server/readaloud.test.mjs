@@ -5,14 +5,14 @@ import { startServer } from './test-helpers.mjs'
 
 // Stand-ins for Kokoro and the describe model, so the tests never leave the machine.
 async function mockUpstreams(t, { llmContent = 'a loop from writing to review' } = {}) {
-  const calls = { tts: [], llm: [] }
+  const calls = { tts: [], llm: [], llmAuth: [] }
   const srv = createServer((req, res) => {
     let body = ''
     req.on('data', c => body += c)
     req.on('end', () => {
       const data = JSON.parse(body || '{}')
       if (req.url === '/v1/audio/speech') { calls.tts.push(data); res.writeHead(200, { 'Content-Type': 'audio/wav' }); return res.end(Buffer.from('RIFFfakewav')) }
-      if (req.url === '/v1/chat/completions') { calls.llm.push(data); res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: llmContent } }] })) }
+      if (req.url === '/v1/chat/completions') { calls.llm.push(data); calls.llmAuth.push(req.headers.authorization); res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: llmContent } }] })) }
       res.writeHead(404); res.end()
     })
   })
@@ -58,12 +58,13 @@ test('tts reports an error when no Kokoro is reachable', async t => {
 
 test('describe composes the spoken intro with the model answer and caches by content', async t => {
   const mock = await mockUpstreams(t, { llmContent: '**a loop** from writing to review.\n\nFeedback returns to the start.' })
-  const { request } = await startServer(t, { DESCRIBE_LLM_URL: mock.url, DESCRIBE_LLM_MODEL: 'test-model' })
+  const { request } = await startServer(t, { DESCRIBE_LLM_URL: mock.url, DESCRIBE_LLM_MODEL: 'test-model', DESCRIBE_LLM_API_KEY: 'test-key' })
   const source = 'flowchart LR\n  A[Write] --> B[Review]\n  B --> A'
   const first = await request('/api/describe', { kind: 'diagram', source })
   assert.equal(first.data.text, 'A chart or diagram showing a loop from writing to review. Feedback returns to the start.')
   assert.equal(first.data.source, 'llm')
   assert.equal(mock.calls.llm[0].model, 'test-model')
+  assert.equal(mock.calls.llmAuth[0], 'Bearer test-key')
   assert.match(mock.calls.llm[0].messages[1].content, /A\[Write\]/)
   const second = await request('/api/describe', { kind: 'diagram', source })
   assert.equal(second.data.cached, true)

@@ -21,7 +21,7 @@ const sessionGrace = Number(process.env.SESSION_GRACE_MS ?? 20000)
 const oidc = { authority: process.env.OIDC_AUTHORITY_PUBLIC ?? process.env.OIDC_ISSUER ?? null, clientId: process.env.OIDC_CLIENT_ID ?? null }
 // Read-aloud: Kokoro TTS (in-cluster service first, GPU host as fallback) and an LLM for describing diagrams and code.
 const kokoro = { urls: [process.env.KOKORO_URL ?? 'http://kokoro-tts.kokoro-tts.svc.cluster.local:8000', process.env.KOKORO_FALLBACK_URL ?? 'http://192.168.69.28:30882'].filter(Boolean).map(u => u.replace(/\/$/, '')), voice: process.env.KOKORO_VOICE || 'af_heart', active: 0 }
-const describeLlm = { url: (process.env.DESCRIBE_LLM_URL ?? 'http://192.168.69.28:11434').replace(/\/$/, ''), model: process.env.DESCRIBE_LLM_MODEL || 'gemma4:26b', timeout: Number(process.env.DESCRIBE_LLM_TIMEOUT_MS ?? 20000) }
+const describeLlm = { url: (process.env.DESCRIBE_LLM_URL ?? 'http://192.168.69.28:11434').replace(/\/$/, ''), model: process.env.DESCRIBE_LLM_MODEL || 'gemma4:26b', apiKey: process.env.DESCRIBE_LLM_API_KEY || '', timeout: Number(process.env.DESCRIBE_LLM_TIMEOUT_MS ?? 20000) }
 
 if (!process.env.DATABASE_URL) { console.error('DATABASE_URL is required'); process.exit(2) }
 const db = new Db(process.env.DATABASE_URL)
@@ -229,7 +229,7 @@ async function describeWithLlm(kind, source, language) {
     ? `This Mermaid diagram appears in a document. Explain what the chart is showing in two or three short spoken sentences. Begin with a lowercase noun phrase that completes the sentence "A chart or diagram showing …" (for example: "a three-step flow from writing to review").\n\n\`\`\`mermaid\n${source}\n\`\`\``
     : `This ${language ? language + ' ' : ''}code block appears in a document. Summarise what the code does in one or two short spoken sentences for someone listening, without reading the code itself.\n\n\`\`\`${language ?? ''}\n${source}\n\`\`\``
   const upstream = await fetch(describeLlm.url + '/v1/chat/completions', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(describeLlm.timeout),
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...(describeLlm.apiKey ? { Authorization: `Bearer ${describeLlm.apiKey}` } : {}) }, signal: AbortSignal.timeout(describeLlm.timeout),
     body: JSON.stringify({ model: describeLlm.model, stream: false, temperature: 0.2, max_tokens: 200, think: false, reasoning_effort: 'none', messages: [{ role: 'system', content: DESCRIBE_SYSTEM }, { role: 'user', content: prompt }] }),
   })
   if (!upstream.ok) throw new Error(`describe model returned ${upstream.status}`)
